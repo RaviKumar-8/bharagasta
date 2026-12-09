@@ -94,6 +94,7 @@ export default function GameScreen({ navigation, playerName, gameConfig = {}, on
   const [diceResult, setDiceResult] = useState('Tap to Roll');
   const [diceValue, setDiceValue] = useState(null);
   const [carriedRoll, setCarriedRoll] = useState(null);
+  const [releaseAfter12, setReleaseAfter12] = useState(false);
 
   const [tokens, setTokens] = useState(generateInitialTokens(activeColors));
   const [currentPlayer, setCurrentPlayer] = useState('red');
@@ -127,11 +128,12 @@ export default function GameScreen({ navigation, playerName, gameConfig = {}, on
 
   const getBoardRotation = () => {
     if (isLocalOrAI) return '0deg';
+
     switch (playerColor) {
-      case 'yellow': return '90deg';
+      case 'red':    return '0deg';
       case 'green':  return '180deg';
-      case 'blue':   return '270deg';
-      case 'red':
+      case 'yellow': return '270deg';
+      case 'blue':   return '90deg';
       default:       return '0deg';
     }
   };
@@ -149,10 +151,8 @@ export default function GameScreen({ navigation, playerName, gameConfig = {}, on
       // Base tokens can only exit on roll = 6
       if (token.status === 'base') {
         if (rollVal !== 6) return false;
-        // Block release if entrance cell (index 0) has a friendly active token
-        return !tokensList.some(
-          t => t.id !== token.id && t.color === activeColor && t.status === 'active' && t.pathIndex === 0
-        );
+        // Start squares are safe zones: friendly tokens may share them.
+        return true;
       }
 
       // Active tokens on grid
@@ -167,9 +167,9 @@ export default function GameScreen({ navigation, playerName, gameConfig = {}, on
         const targetCoord = path[dest];
         if (!targetCoord) return false;
 
-        // Friendly collision check: Home Pod allows friendly tokens, other cells do not
-        const isTargetHomePod = targetCoord[0] === 3 && targetCoord[1] === 3;
-        if (!isTargetHomePod) {
+        // Friendly tokens may share safe zones; ordinary track cells remain exclusive.
+        const targetIsSafeZone = isSafeZone(targetCoord[0], targetCoord[1]);
+        if (!targetIsSafeZone) {
           const friendlyCollision = tokensList.some(t => {
             if (t.id === token.id || t.color !== activeColor || t.status !== 'active') return false;
             const c = PATHS[t.color]?.[t.pathIndex];
@@ -295,17 +295,32 @@ export default function GameScreen({ navigation, playerName, gameConfig = {}, on
 
       if (rollerColor === playerColor) {
         setTimeout(() => {
-          const currentTokens = tokensRef.current;
-          const movable = getMovableTokens(currentTokens, result, playerColor);
+          const movable = getMovableTokens(
+            tokensRef.current,
+            result,
+            playerColor
+          );
 
           if (movable.length === 1 && !isAnimatingRef.current) {
-            socket.emit('MAKE_MOVE', { roomId, tokenId: movable[0].id });
+            socket.emit('MAKE_MOVE', {
+              roomId,
+              tokenId: movable[0].id
+            });
+            return;
+          }
+
+          if (movable.length === 0) {
+            // The backend is authoritative for no-move handling, including the
+            // special 12 rule. Do not emit REQUEST_BONUS_ROLL: no matching
+            // server handler exists, and doing so can desynchronise the turn.
+            setDiceResult(`Rolled ${result}. Checking legal moves...`);
           }
         }, 400);
       }
     };
 
     const handleTurnRotated = ({ currentPlayer: nextPlayer }) => {
+      setReleaseAfter12(false);
       setCurrentPlayer(nextPlayer);
       setHasRolled(false);
       setCarriedRoll(null);
@@ -313,7 +328,8 @@ export default function GameScreen({ navigation, playerName, gameConfig = {}, on
       setDiceResult('Tap to Roll');
     };
 
-    const handleBonusRollGranted = ({ message }) => {
+    const handleBonusRollGranted = ({ message, releaseAfter12: shouldReleaseAfter12 = false }) => {
+      setReleaseAfter12(Boolean(shouldReleaseAfter12));
       feedback.playSound('bonus');
       feedback.triggerHaptic('success');
       setDiceResult(message);
@@ -334,6 +350,7 @@ export default function GameScreen({ navigation, playerName, gameConfig = {}, on
     };
 
     const handleTurnTimeout = ({ currentPlayer: nextPlayer, message }) => {
+      setReleaseAfter12(false);
       feedback.triggerHaptic('warning');
       Alert.alert('Turn Expired', message);
       setCurrentPlayer(nextPlayer);
@@ -347,6 +364,7 @@ export default function GameScreen({ navigation, playerName, gameConfig = {}, on
       const { tokenId, startIdx, targetIdx, finalStatus, enemyCapturedId, nextPlayer, isBonusTurn } = data;
 
       const resetTurnState = () => {
+        setReleaseAfter12(false);
         if (!isBonusTurn) {
           setCurrentPlayer(nextPlayer);
           setHasRolled(false);
@@ -433,24 +451,23 @@ export default function GameScreen({ navigation, playerName, gameConfig = {}, on
 
       const activeOnBoard = tokensRef.current.filter(t => t.color === currentPlayer && t.status === 'active');
 
-      // 12 Bank Rule: When no active tokens on board, bank 12 and prompt for 6
-      if (activeOnBoard.length === 0 && roll === 12) {
-        setCarriedRoll(12);
-        setHasRolled(false);
-        setDiceResult('Rolled 12! Banked. Roll again for 6 to release token!');
-        feedback.playSound('bonus');
-        return;
-      }
-
       const movable = getMovableTokens(tokensRef.current, roll, currentPlayer);
 
       if (movable.length === 0) {
-        if (roll === 6 || roll === 12) {
+        if (roll === 12 && tokensRef.current.some(t => t.color === currentPlayer && t.status === 'base')) {
+          setTimeout(() => {
+            feedback.playSound('bonus');
+            setCarriedRoll(12);
+            setHasRolled(false);
+            setDiceValue(null);
+            setDiceResult('Rolled 12! No token can legally move 12 spaces. Roll once more for a 6 to release a token and move it 12 spaces.');
+          }, 1200);
+        } else if (roll === 6) {
           setTimeout(() => {
             feedback.playSound('bonus');
             setHasRolled(false);
             setDiceValue(null);
-            setDiceResult(`Rolled ${roll}! Bonus roll granted.`);
+            setDiceResult('Rolled 6! Bonus roll granted.');
           }, 1200);
         } else {
           setCarriedRoll(null);
@@ -803,7 +820,7 @@ export default function GameScreen({ navigation, playerName, gameConfig = {}, on
 
     movable.forEach(t => {
       if (t.status === 'base') {
-        const dest = bankedBonus ? bankedBonus : 0;
+        const dest = releaseAfter12 ? 12 : (bankedBonus ? bankedBonus : 0);
         const coord = myPath[dest];
         if (coord) validCoords.add(`${coord[0]}-${coord[1]}`);
       } else if (t.status === 'active') {
@@ -814,7 +831,7 @@ export default function GameScreen({ navigation, playerName, gameConfig = {}, on
     });
 
     return validCoords;
-  }, [showHighlights, hasRolled, isAnimating, currentPlayer, playerColor, diceValue, tokens, carriedRoll]);
+  }, [showHighlights, hasRolled, isAnimating, currentPlayer, playerColor, diceValue, tokens, carriedRoll, releaseAfter12]);
 
   const renderCell = (row, col) => {
     if (row === 3 && col === 3) {
@@ -898,10 +915,27 @@ export default function GameScreen({ navigation, playerName, gameConfig = {}, on
     return { color: targetColor, displayName, isTurn: currentPlayer === targetColor };
   };
 
-  const pBottomLeft = getPlayerCardData('red');
-  const pBottomRight = !isTwoPlayer ? getPlayerCardData('yellow') : null;
-  const pUpperRight = !isTwoPlayer ? getPlayerCardData('green') : null;
-  const pUpperLeft = isTwoPlayer ? getPlayerCardData('green') : getPlayerCardData('blue');
+  const playerPositions = {
+  red:    { bottomLeft: 'red',    bottomRight: 'yellow', upperRight: 'green', upperLeft: 'blue' },
+  green:  { bottomLeft: 'green',  bottomRight: 'blue',   upperRight: 'red',   upperLeft: 'yellow' },
+  yellow: { bottomLeft: 'yellow', bottomRight: 'green',  upperRight: 'blue',  upperLeft: 'red' },
+  blue:   { bottomLeft: 'blue',   bottomRight: 'red',    upperRight: 'yellow', upperLeft: 'green' },
+};
+
+const positions = playerPositions[playerColor] || playerPositions.red;
+
+const pBottomLeft = getPlayerCardData(positions.bottomLeft);
+const pBottomRight = !isTwoPlayer
+  ? getPlayerCardData(positions.bottomRight)
+  : null;
+const pUpperRight = !isTwoPlayer
+  ? getPlayerCardData(positions.upperRight)
+  : null;
+const pUpperLeft = getPlayerCardData(
+  isTwoPlayer
+    ? (playerColor === 'red' ? 'green' : 'red')
+    : positions.upperLeft
+);
 
   return (
     <View style={styles.container}>

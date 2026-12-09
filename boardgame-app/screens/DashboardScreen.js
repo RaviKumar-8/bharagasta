@@ -16,6 +16,8 @@ export default function DashboardScreen({ navigation, playerName, onStartGame, o
   const [waitingModal, setWaitingModal] = useState(false);
   const [roomInfo, setRoomInfo] = useState(null);
   const [searchingMatch, setSearchingMatch] = useState(false);
+  const [privateRoomTarget, setPrivateRoomTarget] = useState(2);
+  const [isRoomHost, setIsRoomHost] = useState(false);
   const [searchTarget, setSearchTarget] = useState(2);
   const [isConnected, setIsConnected] = useState(Boolean(socket && socket.connected));
 
@@ -73,29 +75,45 @@ export default function DashboardScreen({ navigation, playerName, onStartGame, o
     const handleDisconnect = () => setIsConnected(false);
     const handleConnectError = () => setIsConnected(false);
 
-    const onRoomCreated = (data) => {
-      setRoomInfo(data);
-      setSearchingMatch(false);
-      setModalVisible(false);
-      setWaitingModal(true);
-    };
+  const onRoomCreated = (data) => {
+    setRoomInfo(data);
+    setIsRoomHost(true);
+    setSearchingMatch(false);
+    setModalVisible(false);
+    setWaitingModal(true);
+  };
 
-    const onRoomJoined = (data) => {
-      setSearchingMatch(false);
-      setWaitingModal(false);
-      setModalVisible(false);
+  const onRoomJoined = (data) => {
+    setRoomInfo(data);
+    setIsRoomHost(false);
+    setSearchingMatch(false);
+    setModalVisible(false);
+    setWaitingModal(true);
+  };
 
-      if (typeof onStartGame === 'function') {
-        onStartGame({
-          mode: 'online',
-          roomId: data.roomId,
-          playerColor: data.playerColor,
-          roomData: data.roomData,
-          socket,
-          settings: { soundEnabled, vibrationEnabled, showHighlights }
-        });
-      }
-    };
+  const onGameStarted = (data) => {
+    setWaitingModal(false);
+
+    const myPlayer = data.roomData?.players?.find(
+      (p) => p.socketId === socket.id
+    );
+
+    if (typeof onStartGame === 'function') {
+      onStartGame({
+        mode: 'online',
+        roomId: data.roomId,
+        playerColor: myPlayer?.color || 'red',
+        roomData: data.roomData,
+        socket,
+        settings: {
+          soundEnabled,
+          vibrationEnabled,
+          showHighlights
+        }
+      });
+    }
+  };
+
 
     const onQuickMatchWaiting = (data) => {
       setRoomInfo(data);
@@ -133,6 +151,7 @@ export default function DashboardScreen({ navigation, playerName, onStartGame, o
     socket.on('connect_error', handleConnectError);
     socket.on('ROOM_CREATED', onRoomCreated);
     socket.on('ROOM_JOINED', onRoomJoined);
+    socket.on('GAME_STARTED', onGameStarted);
     socket.on('QUICK_MATCH_WAITING', onQuickMatchWaiting);
     socket.on('MATCH_FOUND', onMatchFound);
     socket.on('ROOM_UPDATED', onRoomUpdated);
@@ -149,6 +168,7 @@ export default function DashboardScreen({ navigation, playerName, onStartGame, o
         socket.off('connect_error', handleConnectError);
         socket.off('ROOM_CREATED', onRoomCreated);
         socket.off('ROOM_JOINED', onRoomJoined);
+        socket.off('GAME_STARTED', onGameStarted);
         socket.off('QUICK_MATCH_WAITING', onQuickMatchWaiting);
         socket.off('MATCH_FOUND', onMatchFound);
         socket.off('ROOM_UPDATED', onRoomUpdated);
@@ -235,12 +255,21 @@ export default function DashboardScreen({ navigation, playerName, onStartGame, o
     }
   };
 
+  
   const handleCreatePrivateRoom = () => {
-    if (!isConnected) return Alert.alert('Server Offline', 'Cannot reach backend server.');
-    if (socket && typeof socket.emit === 'function') {
-      socket.emit('CREATE_ROOM', { username: playerName });
+    if (!isConnected) {
+      return Alert.alert(
+        'Server Offline',
+        'Cannot reach backend server.'
+      );
     }
+
+    socket.emit('CREATE_ROOM', {
+      username: playerName,
+      targetPlayers: privateRoomTarget
+    });
   };
+
 
   const handleJoinPrivateRoom = () => {
     if (!joinCode.trim()) return Alert.alert('Invalid Code', 'Please enter a 5-digit room code.');
@@ -250,21 +279,16 @@ export default function DashboardScreen({ navigation, playerName, onStartGame, o
   };
 
   const handleStartHostGame = () => {
-    if (!roomInfo) return;
-    setWaitingModal(false);
-    if (socket && typeof socket.emit === 'function') {
-      socket.emit('HOST_START_GAME', { roomId: roomInfo.roomId });
+    if (!roomInfo?.roomId) return;
+
+    if (!isRoomHost) {
+      Alert.alert('Only the host can start the match.');
+      return;
     }
-    if (typeof onStartGame === 'function') {
-      onStartGame({
-        mode: 'online',
-        roomId: roomInfo.roomId,
-        playerColor: roomInfo.playerColor,
-        roomData: roomInfo.roomData,
-        socket,
-        settings: { soundEnabled, vibrationEnabled, showHighlights }
-      });
-    }
+
+    socket.emit('HOST_START_GAME', {
+      roomId: roomInfo.roomId
+    });
   };
 
   const modes = [
@@ -441,9 +465,45 @@ export default function DashboardScreen({ navigation, playerName, onStartGame, o
         <View style={styles.modalOverlay}>
           <View style={styles.modalBox}>
             <Text style={styles.modalTitle}>Play with Friends</Text>
-            
+
+            <Text style={styles.waitingText}>
+              Select the number of players:
+            </Text>
+
+            <View style={{ flexDirection: 'row', gap: 10, marginBottom: 12 }}>
+              <TouchableOpacity
+                style={[
+                  styles.actionBtn,
+                  {
+                    flex: 1,
+                    backgroundColor:
+                      privateRoomTarget === 2 ? '#4CAF50' : '#888'
+                  }
+                ]}
+                onPress={() => setPrivateRoomTarget(2)}
+              >
+                <Text style={styles.actionBtnText}>2 PLAYERS</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.actionBtn,
+                  {
+                    flex: 1,
+                    backgroundColor:
+                      privateRoomTarget === 4 ? '#7B1FA2' : '#888'
+                  }
+                ]}
+                onPress={() => setPrivateRoomTarget(4)}
+              >
+                <Text style={styles.actionBtnText}>4 PLAYERS</Text>
+              </TouchableOpacity>
+            </View>
+
             <TouchableOpacity style={styles.actionBtn} onPress={handleCreatePrivateRoom}>
-              <Text style={styles.actionBtnText}>CREATE PRIVATE ROOM</Text>
+              <Text style={styles.actionBtnText}>
+                CREATE {privateRoomTarget}-PLAYER ROOM
+              </Text>
             </TouchableOpacity>
 
             <View style={styles.dividerRow}>
@@ -481,7 +541,10 @@ export default function DashboardScreen({ navigation, playerName, onStartGame, o
 
             <View style={{ width: '100%', backgroundColor: '#F8F9FA', borderRadius: 8, padding: 10, marginVertical: 10 }}>
               <Text style={{ fontSize: 13, fontWeight: 'bold', color: '#333', marginBottom: 6 }}>
-                Players in Room ({roomInfo?.roomData?.players?.length || 1}/4):
+                Players in Room (
+                  {roomInfo?.roomData?.players?.length || 1}/
+                  {roomInfo?.roomData?.targetPlayers || 4}
+                ):
               </Text>
               {(roomInfo?.roomData?.players || []).map((p, idx) => (
                 <View 
@@ -499,12 +562,30 @@ export default function DashboardScreen({ navigation, playerName, onStartGame, o
               ))}
             </View>
 
-            <TouchableOpacity style={[styles.actionBtn, { backgroundColor: '#4CAF50' }]} onPress={handleStartHostGame}>
-              <Text style={styles.actionBtnText}>START MATCH</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.closeBtn} onPress={() => setWaitingModal(false)}>
-              <Text style={styles.closeBtnText}>Close</Text>
-            </TouchableOpacity>
+            {isRoomHost ? (
+              <TouchableOpacity
+                style={[
+                  styles.actionBtn,
+                  { backgroundColor: '#4CAF50' }
+                ]}
+                disabled={
+                  (roomInfo?.roomData?.players?.length || 0) <
+                  (roomInfo?.roomData?.targetPlayers || 4)
+                }
+                onPress={handleStartHostGame}
+              >
+                <Text style={styles.actionBtnText}>
+                  {(roomInfo?.roomData?.players?.length || 0) <
+                  (roomInfo?.roomData?.targetPlayers || 4)
+                    ? 'WAITING FOR PLAYERS'
+                    : 'START MATCH'}
+                </Text>
+              </TouchableOpacity>
+            ) : (
+                <Text style={styles.waitingText}>
+                  Waiting for the host to start the match...
+                </Text>
+              )}
           </View>
         </View>
       </Modal>

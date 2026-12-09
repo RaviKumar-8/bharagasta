@@ -167,20 +167,17 @@ const isLegalMove = (token, roll, room) => {
 
   if (token.status === 'base') {
     if (roll !== 6) return false;
-    // Cannot release if entry safe square is occupied by a friendly token
-    const friendlyOnEntry = room.tokens.some(
-      t => t.id !== token.id && t.color === token.color && t.status === 'active' && t.pathIndex === 0
-    );
-    return !friendlyOnEntry;
+    // Start squares are safe zones: friendly tokens may share them.
+    return true;
   }
 
   if (token.status === 'active') {
     const destIndex = token.pathIndex + roll;
 
-    // HARD LOCK: Outer track is indices 0 through 23.
-    // Index 24 and above is the inner track.
-    // Without a capture, NO MOVE can land on or past index 24.
-    if (!playerCaptured && destIndex > 23) {
+    // Capture rule: indices 0-23 are the outer track; index 24 onward
+    // enters the inner track. A token cannot land in the inner track until
+    // its player has captured an opponent. This applies to 12-space moves too.
+    if (!playerCaptured && destIndex >= 24) {
       return false; // Token must stay outside! Move is illegal.
     }
 
@@ -190,6 +187,10 @@ const isLegalMove = (token, roll, room) => {
     // Rule: No tile sharing with own pieces
     const targetCoord = path[destIndex];
     if (!targetCoord) return false;
+
+    // Friendly tokens may share safe zones (including start squares and Home).
+    // Ordinary track cells remain exclusive to one token of the same color.
+    if (isSafeZone(targetCoord[0], targetCoord[1])) return true;
 
     const friendlyOnDest = room.tokens.some(t => {
       if (t.id === token.id || t.color !== token.color || t.status !== 'active') return false;
@@ -257,16 +258,17 @@ const rotateRoomTurn = (room) => {
 // Socket Connections
 io.on('connection', (socket) => {
   // CREATE PRIVATE ROOM
-  socket.on('CREATE_ROOM', ({ username }, callback) => {
+  socket.on('CREATE_ROOM', ({ username, targetPlayers = 4 } = {}, callback) => {
     let roomId = generateRoomCode();
     while (rooms[roomId]) roomId = generateRoomCode();
 
-    const activeColors = ['red', 'yellow', 'green', 'blue'];
+    const targetSize = Number(targetPlayers) === 2 ? 2 : 4;
+    const activeColors = targetSize === 2 ? ['red', 'green'] : COLOR_SEATS;
     const newRoom = {
       id: roomId,
       hostId: socket.id,
       isQuickMatch: false,
-      targetPlayers: 4,
+      targetPlayers: targetSize,
       activeColors,
       hasCaptured: { red: false, green: false, yellow: false, blue: false },
       players: [{ socketId: socket.id, username: username || 'Host', color: 'red' }],
@@ -275,6 +277,8 @@ io.on('connection', (socket) => {
       currentPlayer: 'red',
       diceValue: null,
       hasRolled: false,
+      extraRollUsed: false,
+      oneShotReleaseRoll: false,
       timeLeft: 20
     };
 
@@ -304,12 +308,17 @@ io.on('connection', (socket) => {
       return socket.emit('ROOM_JOINED', payload);
     }
 
-    if (room.players.length >= 4) {
+    if (room.status !== 'lobby') {
+      if (typeof callback === 'function') callback({ success: false, message: 'This game has already started.' });
+      return socket.emit('ROOM_ERROR', { message: 'This game has already started.' });
+    }
+
+    if (room.players.length >= room.targetPlayers) {
       if (typeof callback === 'function') callback({ success: false, message: 'Room is full.' });
       return socket.emit('ROOM_ERROR', { message: 'Room is full.' });
     }
 
-    const color = COLOR_SEATS[room.players.length];
+    const color = room.targetPlayers === 2 ? 'green' : COLOR_SEATS[room.players.length];
     room.players.push({ socketId: socket.id, username: username || `Player ${room.players.length + 1}`, color });
 
     socket.join(cleanId);
@@ -322,13 +331,40 @@ io.on('connection', (socket) => {
   });
 
   // HOST STARTS GAME (PRIVATE ROOM)
-  socket.on('HOST_START_GAME', ({ roomId }) => {
-    const room = rooms[roomId];
-    if (!room) return;
+  socket.on('HOST_START_GAME', ({ roomId } = {}) => {
+    const cleanId = roomId?.trim().toUpperCase();
+    const room = rooms[cleanId];
+
+    if (!room) {
+      socket.emit('ROOM_ERROR', { message: 'Room not found.' });
+      return;
+    }
+    if (room.hostId !== socket.id) {
+      socket.emit('ROOM_ERROR', { message: 'Only the host can start this game.' });
+      return;
+    }
+    if (!room.players.some((player) => player.socketId === socket.id)) {
+      socket.emit('ROOM_ERROR', { message: 'You are not a member of this room.' });
+      return;
+    }
+    if (room.status !== 'lobby') {
+      socket.emit('ROOM_ERROR', { message: 'This game has already started.' });
+      return;
+    }
+    if (room.players.length < room.targetPlayers) {
+      socket.emit('ROOM_ERROR', {
+        message: `Waiting for players: ${room.players.length}/${room.targetPlayers} joined.`
+      });
+      return;
+    }
 
     room.status = 'playing';
-    io.to(roomId).emit('GAME_STARTED', { roomId, roomData: room });
-    startTurnTimer(roomId);
+    room.currentPlayer = room.activeColors?.[0] || room.players[0]?.color || 'red';
+    room.diceValue = null;
+    room.hasRolled = false;
+    room.timeLeft = 20;
+    io.to(cleanId).emit('GAME_STARTED', { roomId: cleanId, roomData: room });
+    startTurnTimer(cleanId);
   });
 
   // ONLINE QUICK MATCH (2 or 4 Players)
@@ -420,65 +456,186 @@ io.on('connection', (socket) => {
     }
   });
 
+  // Send authoritative room state when a client enters GameScreen or reconnects.
+  socket.on('REQUEST_GAME_STATE', ({ roomId } = {}) => {
+    const cleanId = roomId?.trim().toUpperCase();
+    const room = rooms[cleanId];
+    if (!room || !room.players.some(player => player.socketId === socket.id)) {
+      socket.emit('ROOM_ERROR', { message: 'You are not a member of this room.' });
+      return;
+    }
+    socket.emit('GAME_STATE', { roomId: cleanId, roomData: room });
+    if (room.status === 'playing') {
+      socket.emit('TIMER_TICK', { timeLeft: room.timeLeft });
+    }
+  });
+
   // ROLL DICE
-  socket.on('ROLL_DICE', ({ roomId }) => {
-    const room = rooms[roomId];
-    if (!room || room.status !== 'playing' || room.hasRolled) return;
+  socket.on('ROLL_DICE', ({ roomId } = {}) => {
+    const cleanId = roomId?.trim().toUpperCase();
+    const room = rooms[cleanId];
+
+    if (!room || room.status !== 'playing') {
+      socket.emit('ROLL_REJECTED', { message: 'Room not found or game has not started.' });
+      return;
+    }
+    if (room.hasRolled) {
+      socket.emit('ROLL_REJECTED', { message: 'You already rolled. Make your move first.' });
+      return;
+    }
 
     const player = room.players.find(p => p.socketId === socket.id);
-    if (!player || player.color !== room.currentPlayer) return;
+    if (!player || player.color !== room.currentPlayer) {
+      socket.emit('ROLL_REJECTED', { message: 'It is not your turn yet.' });
+      return;
+    }
 
     const rollPool1 = [1, 2, 3, 0];
     const rollPool2 = [1, 2, 3, 0];
     const roll1 = rollPool1[Math.floor(Math.random() * rollPool1.length)];
     const roll2 = rollPool2[Math.floor(Math.random() * rollPool2.length)];
+    const roll = roll1 + roll2 === 0 ? 12 : roll1 + roll2;
 
-    const roll = 0;
-    if (roll1 + roll2 === 0){
-      roll = 12;     
+    const currentTokens = room.tokens.filter(t => t.color === room.currentPlayer);
+    const baseTokens = currentTokens.filter(t => t.status === 'base');
+    const activeTokens = currentTokens.filter(t => t.status === 'active');
+    const wasExtraRoll = room.extraRollUsed === true;
+    // Clear stale release state unless this roll is the special follow-up roll.
+    if (!wasExtraRoll) room.oneShotReleaseRoll = false;
+
+    // A 12 during the one permitted extra roll is simply a non-6 result:
+    // consume the extra roll and pass the turn.
+    if (wasExtraRoll) {
+      room.extraRollUsed = false;
+      if (roll !== 6) {
+        room.diceValue = null;
+        room.hasRolled = false;
+        room.oneShotReleaseRoll = false;
+        io.to(cleanId).emit('DICE_RESULT', { result: roll, playerColor: room.currentPlayer });
+        setTimeout(() => {
+          if (rooms[cleanId] !== room || room.status !== 'playing') return;
+          rotateRoomTurn(room);
+          io.to(cleanId).emit('TURN_ROTATED', { currentPlayer: room.currentPlayer });
+          startTurnTimer(cleanId);
+        }, 1200);
+        return;
+      }
+      // The only valid extra-roll result is 6. The released token will move
+      // from base through 12 path spaces, and this release cannot grant a bonus.
+      room.oneShotReleaseRoll = true;
+    } else if (roll === 12) {
+      room.oneShotReleaseRoll = false;
+      const twelveMoveChecks = activeTokens.map(t => ({
+        tokenId: t.id,
+        pathIndex: t.pathIndex,
+        destinationIndex: t.pathIndex + 12,
+        legal: isLegalMove(t, 12, room)
+      }));
+      const canMoveTwelve = twelveMoveChecks.some(check => check.legal);
+      console.log('[ROLL 12 CHECK]', {
+        roomId: cleanId,
+        player: room.currentPlayer,
+        baseTokens: baseTokens.length,
+        activeTokens: twelveMoveChecks
+      });
+
+      // Prefer a legal 12-space move whenever any active token can make it.
+      if (!canMoveTwelve && baseTokens.length > 0) {
+        // No active token can use 12, so give exactly one extra roll for a 6.
+        room.diceValue = null;
+        room.hasRolled = false;
+        room.extraRollUsed = true;
+        io.to(cleanId).emit('DICE_RESULT', { result: 12, playerColor: room.currentPlayer });
+        io.to(cleanId).emit('BONUS_ROLL_GRANTED', {
+          message: 'Rolled 12! No token can move 12 spaces. Roll once more: a 6 releases a token and moves it 12 spaces.',
+          currentPlayer: room.currentPlayer,
+          releaseAfter12: true
+        });
+        startTurnTimer(cleanId);
+        return;
+      }
+
+      if (!canMoveTwelve && baseTokens.length === 0) {
+        // No base tokens and no legal 12-space move: skip the turn.
+        room.diceValue = null;
+        room.hasRolled = false;
+        io.to(cleanId).emit('DICE_RESULT', { result: 12, playerColor: room.currentPlayer });
+        setTimeout(() => {
+          if (rooms[cleanId] !== room || room.status !== 'playing') return;
+          rotateRoomTurn(room);
+          io.to(cleanId).emit('TURN_ROTATED', { currentPlayer: room.currentPlayer });
+          startTurnTimer(cleanId);
+        }, 1200);
+        return;
+      }
+    } else {
+      room.oneShotReleaseRoll = false;
     }
-    else {
-      roll = roll1 + roll2;
+
+    const canMove = currentTokens.some(t => {
+      if (room.oneShotReleaseRoll && t.status === 'base') return isLegalMove(t, 6, room);
+      return isLegalMove(t, roll, room);
+    });
+    io.to(cleanId).emit('DICE_RESULT', { result: roll, playerColor: room.currentPlayer });
+
+    if (!canMove) {
+      room.diceValue = null;
+      room.hasRolled = false;
+      const mustPass = room.oneShotReleaseRoll || roll !== 6;
+      if (mustPass) {
+        room.oneShotReleaseRoll = false;
+        setTimeout(() => {
+          if (rooms[cleanId] !== room || room.status !== 'playing') return;
+          rotateRoomTurn(room);
+          io.to(cleanId).emit('TURN_ROTATED', { currentPlayer: room.currentPlayer });
+          startTurnTimer(cleanId);
+        }, 1200);
+      } else {
+        io.to(cleanId).emit('BONUS_ROLL_GRANTED', {
+          message: `Rolled ${roll}, but no legal move is available. Roll again!`,
+          currentPlayer: room.currentPlayer
+        });
+        startTurnTimer(cleanId);
+      }
+      return;
     }
 
     room.diceValue = roll;
+    console.log('DICE ROLLED:', {
+      roomId,
+      player: room.currentPlayer,
+      roll,
+      hasRolled: room.hasRolled
+    });
     room.hasRolled = true;
-
-    startTurnTimer(roomId);
-
-    io.to(roomId).emit('DICE_RESULT', { result: roll, playerColor: room.currentPlayer });
-
-    const currentTokens = room.tokens.filter(t => t.color === room.currentPlayer);
-    const canMove = currentTokens.some(t => isLegalMove(t, roll, room));
-
-    if (!canMove) {
-      if (roll === 12 || roll === 6) {
-        setTimeout(() => {
-          room.hasRolled = false;
-          room.diceValue = null;
-          io.to(roomId).emit('BONUS_ROLL_GRANTED', {
-            message: `Rolled ${roll}! No legal moves available, roll again!`,
-            currentPlayer: room.currentPlayer
-          });
-          startTurnTimer(roomId);
-        }, 1200);
-      } else {
-        setTimeout(() => {
-          rotateRoomTurn(room);
-          io.to(roomId).emit('TURN_ROTATED', { currentPlayer: room.currentPlayer });
-          startTurnTimer(roomId);
-        }, 1200);
-      }
-    }
+    startTurnTimer(cleanId);
   });
 
   // MAKE MOVE
-  socket.on('MAKE_MOVE', async ({ roomId, tokenId }) => {
-    const room = rooms[roomId];
-    if (!room || !room.hasRolled || !room.diceValue) return;
+  socket.on('MAKE_MOVE', async ({ roomId, tokenId } = {}) => {
+    console.log('MAKE_MOVE received:', roomId, tokenId, socket.id);
+    const cleanId = roomId?.trim().toUpperCase();
+    const room = rooms[cleanId];
 
+    // Only active matches with a pending roll can accept moves.
+    if (!room || room.status !== 'playing' || !room.hasRolled || room.diceValue == null) {
+      return;
+    }
+
+    // Never trust the client to tell us which player it represents.
+    // Resolve the player from the authenticated Socket.IO connection in this room.
+    const player = room.players.find(p => p.socketId === socket.id);
+    if (!player || player.color !== room.currentPlayer) {
+      socket.emit('INVALID_MOVE', { message: 'It is not your turn in this room.' });
+      return;
+    }
+
+    // A player may only move one of their own tokens.
     const token = room.tokens.find(t => t.id === tokenId);
-    if (!token || token.color !== room.currentPlayer) return;
+    if (!token || token.color !== player.color) {
+      socket.emit('INVALID_MOVE', { message: 'You can only move your own token.' });
+      return;
+    }
 
     const roll = room.diceValue;
 
@@ -497,8 +654,8 @@ io.on('connection', (socket) => {
 
     if (token.status === 'base') {
       token.status = 'active';
-      token.pathIndex = 0;
-      targetIdx = 0;
+      targetIdx = room.oneShotReleaseRoll ? 12 : 0;
+      token.pathIndex = targetIdx;
       finalStatus = 'active';
     } else if (token.status === 'active') {
       targetIdx = token.pathIndex + roll;
@@ -527,7 +684,7 @@ io.on('connection', (socket) => {
           if (!room.hasCaptured) room.hasCaptured = {};
           room.hasCaptured[token.color] = true;
 
-          io.to(roomId).emit('CAPTURE_UNLOCKED', {
+          io.to(cleanId).emit('CAPTURE_UNLOCKED', {
             playerColor: token.color,
             message: `${token.color.toUpperCase()} captured an opponent! Inner gate is now unlocked! 🔓`
           });
@@ -540,9 +697,9 @@ io.on('connection', (socket) => {
     const hasWon = homeTokens.length === 6;
 
     if (hasWon) {
-      if (roomTimers[roomId]) {
-        clearInterval(roomTimers[roomId]);
-        delete roomTimers[roomId];
+      if (roomTimers[cleanId]) {
+        clearInterval(roomTimers[cleanId]);
+        delete roomTimers[cleanId];
       }
       room.status = 'finished';
 
@@ -559,11 +716,16 @@ io.on('connection', (socket) => {
         }
       }
 
-      io.to(roomId).emit('GAME_OVER', { winnerColor: token.color, winnerName: winnerPlayer?.username });
+      io.to(cleanId).emit('GAME_OVER', { winnerColor: token.color, winnerName: winnerPlayer?.username });
       return;
     }
 
-    const isBonus = roll === 6 || roll === 12 || enemyCaptured;
+    // The special 6 after a 12 releases the token at path index 12.
+    // That movement still earns the normal extra roll for rolling a 6.
+    // Clear the one-shot flag only after the special destination was applied.
+    room.oneShotReleaseRoll = false;
+    const reachedHome = finalStatus === 'home';
+    const isBonus = roll === 6 || roll === 12 || Boolean(enemyCaptured) || reachedHome;
     if (!isBonus) {
       rotateRoomTurn(room);
     } else {
@@ -571,7 +733,7 @@ io.on('connection', (socket) => {
       room.diceValue = null;
     }
 
-    io.to(roomId).emit('MOVE_CONFIRMED', {
+    io.to(cleanId).emit('MOVE_CONFIRMED', {
       tokenId,
       startIdx,
       targetIdx,
@@ -581,7 +743,7 @@ io.on('connection', (socket) => {
       isBonusTurn: isBonus
     });
 
-    startTurnTimer(roomId);
+    startTurnTimer(cleanId);
   });
 
   // DISCONNECT
@@ -604,4 +766,6 @@ io.on('connection', (socket) => {
   });
 });
 
-server.listen(PORT, '0.0.0.0', () => console.log(`🚀 Bharagasta Server online on port ${PORT}`));
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`Server running on port ${PORT}`);
+});
