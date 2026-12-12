@@ -7,7 +7,7 @@ import { feedback } from '../utils/feedback';
 const socket = (socketModule && socketModule.on) ? socketModule : (namedSocket || socketModule || {});
 const SETTINGS_STORAGE_KEY = '@bharagasta_user_settings';
 
-export default function DashboardScreen({ navigation, playerName, onStartGame, onLogout }) {
+export default function DashboardScreen({ navigation, playerName, userId, onStartGame, onLogout }) {
   const [modalVisible, setModalVisible] = useState(false);
   const [matchChoiceVisible, setMatchChoiceVisible] = useState(false);
   const [settingsVisible, setSettingsVisible] = useState(false);
@@ -243,7 +243,7 @@ export default function DashboardScreen({ navigation, playerName, onStartGame, o
       setSearchTarget(count);
       setSearchingMatch(true);
       if (socket && typeof socket.emit === 'function') {
-        socket.emit('QUICK_MATCH', { username: playerName, targetPlayers: count });
+        socket.emit('QUICK_MATCH', { username: playerName, userId, targetPlayers: count });
       }
     }
   };
@@ -266,6 +266,7 @@ export default function DashboardScreen({ navigation, playerName, onStartGame, o
 
     socket.emit('CREATE_ROOM', {
       username: playerName,
+      userId,
       targetPlayers: privateRoomTarget
     });
   };
@@ -274,7 +275,7 @@ export default function DashboardScreen({ navigation, playerName, onStartGame, o
   const handleJoinPrivateRoom = () => {
     if (!joinCode.trim()) return Alert.alert('Invalid Code', 'Please enter a 5-digit room code.');
     if (socket && typeof socket.emit === 'function') {
-      socket.emit('JOIN_ROOM', { roomId: joinCode.trim(), username: playerName });
+      socket.emit('JOIN_ROOM', { roomId: joinCode.trim(), username: playerName, userId });
     }
   };
 
@@ -292,10 +293,10 @@ export default function DashboardScreen({ navigation, playerName, onStartGame, o
   };
 
   const modes = [
-    { id: 'online', title: '🌐 Online Quick Match', desc: 'Auto-match 2 or 4 players online.', color: '#1976D2' },
-    { id: 'friends', title: '👥 Play with Friends', desc: 'Create or join via room code.', color: '#7B1FA2' },
-    { id: 'ai', title: '🤖 Play with AI', desc: 'Practice vs intelligent numbered bots.', color: '#E65100' },
-    { id: 'local', title: '📱 Pass & Play (Local)', desc: 'Play locally on one screen.', color: '#388E3C' }
+    { id: 'online', title: '🌐 Online Quick Match', desc: 'Auto-match 2 or 4 players online.', color: '#E3AD48' },
+    { id: 'friends', title: '👥 Play with Friends', desc: 'Create or join via room code.', color: '#493B70' },
+    { id: 'ai', title: '🤖 Play with AI', desc: 'Practice vs intelligent numbered bots.', color: '#E3AD48' },
+    { id: 'local', title: '📱 Pass & Play (Local)', desc: 'Play locally on one screen.', color: '#E3AD48' }
   ];
 
   return (
@@ -411,7 +412,7 @@ export default function DashboardScreen({ navigation, playerName, onStartGame, o
             </View>
 
             <TouchableOpacity 
-              style={[styles.actionBtn, { backgroundColor: '#4CAF50', marginTop: 15 }]} 
+              style={[styles.actionBtn, { backgroundColor: '#E3AD48', marginTop: 15 }]} 
               onPress={() => setSettingsVisible(false)}
             >
               <Text style={styles.actionBtnText}>DONE</Text>
@@ -433,7 +434,7 @@ export default function DashboardScreen({ navigation, playerName, onStartGame, o
               <Text style={styles.actionBtnText}>⚡ 2 PLAYERS (1 vs 1)</Text>
             </TouchableOpacity>
 
-            <TouchableOpacity style={[styles.actionBtn, { backgroundColor: '#7B1FA2', marginTop: 10 }]} onPress={() => handlePlayerCountChoice(4)}>
+            <TouchableOpacity style={[styles.actionBtn, { backgroundColor: '#493B70', marginTop: 10 }]} onPress={() => handlePlayerCountChoice(4)}>
               <Text style={styles.actionBtnText}>👥 4 PLAYERS (Battle Royale)</Text>
             </TouchableOpacity>
 
@@ -521,7 +522,7 @@ export default function DashboardScreen({ navigation, playerName, onStartGame, o
               onChangeText={setJoinCode}
             />
             
-            <TouchableOpacity style={[styles.actionBtn, { backgroundColor: '#7B1FA2' }]} onPress={handleJoinPrivateRoom}>
+            <TouchableOpacity style={[styles.actionBtn, { backgroundColor: '#493B70' }]} onPress={handleJoinPrivateRoom}>
               <Text style={styles.actionBtnText}>JOIN ROOM</Text>
             </TouchableOpacity>
 
@@ -566,7 +567,7 @@ export default function DashboardScreen({ navigation, playerName, onStartGame, o
               <TouchableOpacity
                 style={[
                   styles.actionBtn,
-                  { backgroundColor: '#4CAF50' }
+                  { backgroundColor: '#E3AD48' }
                 ]}
                 disabled={
                   (roomInfo?.roomData?.players?.length || 0) <
@@ -594,38 +595,38 @@ export default function DashboardScreen({ navigation, playerName, onStartGame, o
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F0F2F5', paddingHorizontal: 20, paddingTop: 40 },
-  statusBadge: { flexDirection: 'row', alignItems: 'center', alignSelf: 'center', paddingVertical: 4, paddingHorizontal: 12, borderRadius: 20, marginBottom: 12 },
-  statusDot: { width: 8, height: 8, borderRadius: 4, marginRight: 6 },
-  statusText: { fontSize: 12, fontWeight: 'bold' },
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20, backgroundColor: '#FFF', padding: 15, borderRadius: 12, elevation: 2 },
+  container: { flex: 1, backgroundColor: '#171522', paddingHorizontal: 20, paddingTop: 42 },
+  statusBadge: { flexDirection: 'row', alignItems: 'center', alignSelf: 'center', paddingVertical: 6, paddingHorizontal: 14, borderRadius: 20, marginBottom: 14, backgroundColor: '#29204B', borderWidth: 1, borderColor: '#493B70' },
+  statusDot: { width: 8, height: 8, borderRadius: 4, marginRight: 7 },
+  statusText: { fontSize: 12, fontWeight: '800', color: '#F6EBD7' },
+  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24, backgroundColor: '#29204B', padding: 17, borderRadius: 18, borderWidth: 1, borderColor: '#493B70', elevation: 7 },
   headerActions: { flexDirection: 'row', alignItems: 'center' },
-  settingsBtn: { backgroundColor: '#EDE7F6', width: 38, height: 38, borderRadius: 19, justifyContent: 'center', alignItems: 'center', marginRight: 8, elevation: 1 },
+  settingsBtn: { backgroundColor: '#493B70', width: 42, height: 42, borderRadius: 14, justifyContent: 'center', alignItems: 'center', marginRight: 9, borderWidth: 1, borderColor: '#E3AD48' },
   settingsIcon: { fontSize: 18 },
-  welcomeSub: { fontSize: 13, color: '#777' },
-  playerName: { fontSize: 18, fontWeight: 'bold', color: '#222' },
-  logoutBtn: { backgroundColor: '#FFEBEE', paddingVertical: 8, paddingHorizontal: 14, borderRadius: 8 },
-  logoutText: { color: '#D32F2F', fontWeight: 'bold', fontSize: 13 },
-  heading: { fontSize: 20, fontWeight: '900', color: '#333', letterSpacing: 1, marginBottom: 15, textAlign: 'center' },
-  cardsContainer: { paddingBottom: 30 },
-  card: { backgroundColor: '#FFF', borderRadius: 12, padding: 18, marginBottom: 15, borderLeftWidth: 6, elevation: 3 },
-  cardTitle: { fontSize: 18, fontWeight: 'bold', marginBottom: 6 },
-  cardDesc: { fontSize: 13, color: '#666', marginBottom: 12 },
-  playBadge: { alignSelf: 'flex-start', paddingVertical: 6, paddingHorizontal: 12, borderRadius: 6 },
-  playBadgeText: { color: '#FFF', fontSize: 11, fontWeight: '900' },
-  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', alignItems: 'center', padding: 20 },
-  modalBox: { width: '100%', backgroundColor: '#FFF', borderRadius: 14, padding: 20, alignItems: 'center', elevation: 5 },
-  modalTitle: { fontSize: 20, fontWeight: 'bold', marginBottom: 10, color: '#333' },
-  waitingText: { fontSize: 13, color: '#666', marginBottom: 12, textAlign: 'center' },
-  settingsRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', width: '100%', paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#F0F0F0' },
-  settingLabel: { fontSize: 15, fontWeight: 'bold', color: '#333' },
-  settingSubLabel: { fontSize: 12, color: '#888' },
-  modalInput: { width: '100%', borderWidth: 1, borderColor: '#ccc', borderRadius: 8, padding: 12, textAlign: 'center', fontSize: 18, fontWeight: 'bold', letterSpacing: 3, marginBottom: 10 },
-  actionBtn: { width: '100%', backgroundColor: '#1976D2', paddingVertical: 14, borderRadius: 8, alignItems: 'center', marginVertical: 4 },
-  actionBtnText: { color: '#FFF', fontWeight: 'bold', fontSize: 14 },
+  welcomeSub: { fontSize: 12, color: '#C4B9D9', letterSpacing: 1 },
+  playerName: { fontSize: 19, fontWeight: '900', color: '#F6EBD7', marginTop: 3 },
+  logoutBtn: { backgroundColor: '#493B70', paddingVertical: 10, paddingHorizontal: 14, borderRadius: 10, borderWidth: 1, borderColor: '#E3AD48' },
+  logoutText: { color: '#E3AD48', fontWeight: '900', fontSize: 12 },
+  heading: { fontSize: 19, fontWeight: '900', color: '#F6EBD7', letterSpacing: 2, marginBottom: 16, textAlign: 'center' },
+  cardsContainer: { paddingBottom: 32 },
+  card: { backgroundColor: '#29204B', borderRadius: 16, padding: 19, marginBottom: 14, borderLeftWidth: 4, borderLeftColor: '#E3AD48', borderWidth: 1, borderColor: '#493B70', elevation: 6 },
+  cardTitle: { fontSize: 17, fontWeight: '900', color: '#E3AD48', marginBottom: 7, letterSpacing: 0.3 },
+  cardDesc: { fontSize: 13, color: '#D7CDE8', marginBottom: 14, lineHeight: 19 },
+  playBadge: { alignSelf: 'flex-start', paddingVertical: 8, paddingHorizontal: 14, borderRadius: 8, backgroundColor: '#E3AD48' },
+  playBadgeText: { color: '#171522', fontSize: 11, fontWeight: '900', letterSpacing: 1 },
+  modalOverlay: { flex: 1, backgroundColor: 'rgba(10,8,20,0.82)', justifyContent: 'center', alignItems: 'center', padding: 20 },
+  modalBox: { width: '100%', backgroundColor: '#29204B', borderRadius: 18, padding: 21, alignItems: 'center', borderWidth: 1, borderColor: '#E3AD48', elevation: 12 },
+  modalTitle: { fontSize: 20, fontWeight: '900', marginBottom: 10, color: '#F6EBD7', letterSpacing: 0.5 },
+  waitingText: { fontSize: 13, color: '#D7CDE8', marginBottom: 14, textAlign: 'center', lineHeight: 19 },
+  settingsRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', width: '100%', paddingVertical: 13, borderBottomWidth: 1, borderBottomColor: '#493B70' },
+  settingLabel: { fontSize: 15, fontWeight: '800', color: '#F6EBD7' },
+  settingSubLabel: { fontSize: 12, color: '#BFB3D5', marginTop: 3 },
+  modalInput: { width: '100%', borderWidth: 1, borderColor: '#E3AD48', backgroundColor: '#171522', color: '#F6EBD7', borderRadius: 10, padding: 13, textAlign: 'center', fontSize: 18, fontWeight: '900', letterSpacing: 3, marginBottom: 12 },
+  actionBtn: { width: '100%', backgroundColor: '#E3AD48', paddingVertical: 14, borderRadius: 10, alignItems: 'center', marginVertical: 5 },
+  actionBtnText: { color: '#171522', fontWeight: '900', fontSize: 13, letterSpacing: 0.6 },
   dividerRow: { flexDirection: 'row', alignItems: 'center', width: '100%', marginVertical: 12 },
-  line: { flex: 1, height: 1, backgroundColor: '#ddd' },
-  orText: { marginHorizontal: 10, color: '#888', fontWeight: 'bold' },
-  closeBtn: { marginTop: 12 },
-  closeBtnText: { color: '#E53935', fontWeight: 'bold' }
+  line: { flex: 1, height: 1, backgroundColor: '#493B70' },
+  orText: { marginHorizontal: 10, color: '#C4B9D9', fontWeight: 'bold' },
+  closeBtn: { marginTop: 12, padding: 8 },
+  closeBtnText: { color: '#E3AD48', fontWeight: '900' }
 });

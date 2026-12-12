@@ -27,7 +27,10 @@ const userSchema = new mongoose.Schema({
   createdAt: { type: Date, default: Date.now },
   stats: {
     gamesPlayed: { type: Number, default: 0 },
-    gamesWon: { type: Number, default: 0 }
+    gamesWon: { type: Number, default: 0 },
+    gamesLost: { type: Number, default: 0 },
+    tokensCaptured: { type: Number, default: 0 },
+    tokensDefeated: { type: Number, default: 0 }
   }
 });
 
@@ -70,6 +73,19 @@ app.post('/api/login', async (req, res) => {
     });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.get('/api/profile/:userId', async (req, res) => {
+  if (!mongoose.Types.ObjectId.isValid(req.params.userId)) {
+    return res.status(400).json({ success: false, message: 'Invalid player ID.' });
+  }
+  try {
+    const user = await User.findById(req.params.userId).select('-password -__v');
+    if (!user) return res.status(404).json({ success: false, message: 'Player not found.' });
+    res.json({ success: true, user: { id: user._id, username: user.username, createdAt: user.createdAt, stats: user.stats } });
+  } catch (err) {
+    res.status(500).json({ success: false, message: 'Could not load player profile.' });
   }
 });
 
@@ -258,7 +274,7 @@ const rotateRoomTurn = (room) => {
 // Socket Connections
 io.on('connection', (socket) => {
   // CREATE PRIVATE ROOM
-  socket.on('CREATE_ROOM', ({ username, targetPlayers = 4 } = {}, callback) => {
+  socket.on('CREATE_ROOM', ({ username, userId, targetPlayers = 4 } = {}, callback) => {
     let roomId = generateRoomCode();
     while (rooms[roomId]) roomId = generateRoomCode();
 
@@ -271,7 +287,9 @@ io.on('connection', (socket) => {
       targetPlayers: targetSize,
       activeColors,
       hasCaptured: { red: false, green: false, yellow: false, blue: false },
-      players: [{ socketId: socket.id, username: username || 'Host', color: 'red' }],
+      players: [{ socketId: socket.id, userId: userId || null, username: username || 'Host', color: 'red' }],
+      matchStats: { tokensCaptured: { red: 0, yellow: 0, green: 0, blue: 0 }, tokensDefeated: { red: 0, yellow: 0, green: 0, blue: 0 } },
+      statsRecorded: false,
       tokens: initializeTokens(activeColors),
       status: 'lobby',
       currentPlayer: 'red',
@@ -292,7 +310,7 @@ io.on('connection', (socket) => {
   });
 
   // JOIN PRIVATE ROOM
-  socket.on('JOIN_ROOM', ({ roomId, username }, callback) => {
+  socket.on('JOIN_ROOM', ({ roomId, username, userId }, callback) => {
     const cleanId = roomId?.trim().toUpperCase();
     const room = rooms[cleanId];
 
@@ -319,7 +337,7 @@ io.on('connection', (socket) => {
     }
 
     const color = room.targetPlayers === 2 ? 'green' : COLOR_SEATS[room.players.length];
-    room.players.push({ socketId: socket.id, username: username || `Player ${room.players.length + 1}`, color });
+    room.players.push({ socketId: socket.id, userId: userId || null, username: username || `Player ${room.players.length + 1}`, color });
 
     socket.join(cleanId);
     socket.roomId = cleanId;
@@ -368,7 +386,7 @@ io.on('connection', (socket) => {
   });
 
   // ONLINE QUICK MATCH (2 or 4 Players)
-  socket.on('QUICK_MATCH', ({ username, targetPlayers = 2 }) => {
+  socket.on('QUICK_MATCH', ({ username, userId, targetPlayers = 2 }) => {
     const targetSize = parseInt(targetPlayers, 10) === 4 ? 4 : 2;
 
     let openRoom = Object.values(rooms).find(
@@ -380,6 +398,7 @@ io.on('connection', (socket) => {
 
       const newPlayer = {
         socketId: socket.id,
+        userId: userId || null,
         username: username || `Player ${openRoom.players.length + 1}`,
         color: seatColor
       };
@@ -416,7 +435,9 @@ io.on('connection', (socket) => {
         targetPlayers: targetSize,
         activeColors,
         hasCaptured: { red: false, green: false, yellow: false, blue: false },
-        players: [{ socketId: socket.id, username: username || 'Player 1', color: 'red' }],
+        players: [{ socketId: socket.id, userId: userId || null, username: username || 'Player 1', color: 'red' }],
+        matchStats: { tokensCaptured: { red: 0, yellow: 0, green: 0, blue: 0 }, tokensDefeated: { red: 0, yellow: 0, green: 0, blue: 0 } },
+        statsRecorded: false,
         tokens: initializeTokens(activeColors),
         status: 'lobby',
         currentPlayer: 'red',
@@ -678,6 +699,9 @@ io.on('connection', (socket) => {
         });
 
         if (enemyCaptured) {
+          if (!room.matchStats) room.matchStats = { tokensCaptured: {}, tokensDefeated: {} };
+          room.matchStats.tokensCaptured[token.color] = (room.matchStats.tokensCaptured[token.color] || 0) + 1;
+          room.matchStats.tokensDefeated[enemyCaptured.color] = (room.matchStats.tokensDefeated[enemyCaptured.color] || 0) + 1;
           enemyCaptured.status = 'base';
           enemyCaptured.pathIndex = -1;
 
@@ -704,12 +728,18 @@ io.on('connection', (socket) => {
       room.status = 'finished';
 
       const winnerPlayer = room.players.find(p => p.color === token.color);
-      if (winnerPlayer) {
+      if (!room.statsRecorded) {
+        room.statsRecorded = true;
         try {
-          await User.findOneAndUpdate({ username: winnerPlayer.username.toLowerCase() }, { $inc: { 'stats.gamesPlayed': 1, 'stats.gamesWon': 1 } });
-          const losers = room.players.filter(p => p.color !== token.color);
-          for (const loser of losers) {
-            await User.findOneAndUpdate({ username: loser.username.toLowerCase() }, { $inc: { 'stats.gamesPlayed': 1 } });
+          for (const participant of room.players) {
+            if (!participant.userId || !mongoose.Types.ObjectId.isValid(participant.userId)) continue;
+            const isWinner = participant.color === token.color;
+            await User.findByIdAndUpdate(participant.userId, { $inc: {
+              'stats.gamesPlayed': 1,
+              ...(isWinner ? { 'stats.gamesWon': 1 } : { 'stats.gamesLost': 1 }),
+              'stats.tokensCaptured': room.matchStats?.tokensCaptured?.[participant.color] || 0,
+              'stats.tokensDefeated': room.matchStats?.tokensDefeated?.[participant.color] || 0
+            } });
           }
         } catch (e) {
           console.error('Stats update error:', e);

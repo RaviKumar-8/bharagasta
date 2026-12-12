@@ -43,7 +43,7 @@ export default function RegisterScreen({ navigation }) {
       <TextInput
         style={styles.input}
         placeholder="Choose Username"
-        placeholderTextColor="#888"
+        placeholderTextColor="#A99BBF"
         autoCapitalize="none"
         value={username}
         onChangeText={setUsername}
@@ -51,14 +51,14 @@ export default function RegisterScreen({ navigation }) {
       <TextInput
         style={styles.input}
         placeholder="Choose Password"
-        placeholderTextColor="#888"
+        placeholderTextColor="#A99BBF"
         secureTextEntry
         value={password}
         onChangeText={setPassword}
       />
 
       <TouchableOpacity style={styles.primaryButton} onPress={handleRegister} disabled={loading}>
-        {loading ? <ActivityIndicator color="#FFF" /> : <Text style={styles.buttonText}>REGISTER ACCOUNT</Text>}
+        {loading ? <ActivityIndicator color="#171522" /> : <Text style={styles.buttonText}>REGISTER ACCOUNT</Text>}
       </TouchableOpacity>
 
       <TouchableOpacity onPress={() => navigation.navigate('login')}>
@@ -73,10 +73,10 @@ export default function RegisterScreen({ navigation }) {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F5F5F5', justifyContent: 'center', alignItems: 'center', padding: 20 },
-  titleText: { fontSize: 26, fontWeight: 'bold', color: '#333', marginBottom: 20, textAlign: 'center' },
-  input: { width: '80%', backgroundColor: '#FFF', padding: 12, borderRadius: 8, borderWidth: 1, borderColor: '#ccc', marginBottom: 15, fontSize: 16 },
-  primaryButton: { backgroundColor: '#4CAF50', paddingVertical: 14, paddingHorizontal: 40, borderRadius: 8, marginVertical: 8, width: '80%', alignItems: 'center', elevation: 3 },
-  buttonText: { color: '#FFF', fontSize: 16, fontWeight: 'bold' },
-  linkText: { color: '#1976D2', marginTop: 15, fontSize: 14, fontWeight: '600' }
+  container: { flex: 1, backgroundColor: '#171522', justifyContent: 'center', alignItems: 'center', padding: 24 },
+  titleText: { fontSize: 27, fontWeight: '900', color: '#E3AD48', marginBottom: 30, textAlign: 'center', letterSpacing: 2 },
+  input: { width: '88%', backgroundColor: '#29204B', color: '#F6EBD7', paddingVertical: 15, paddingHorizontal: 16, borderRadius: 12, borderWidth: 1, borderColor: '#493B70', marginBottom: 15, fontSize: 16 },
+  primaryButton: { backgroundColor: '#E3AD48', paddingVertical: 16, paddingHorizontal: 30, borderRadius: 12, marginTop: 8, marginBottom: 12, width: '88%', alignItems: 'center', elevation: 7, shadowColor: '#E3AD48', shadowOpacity: 0.22, shadowRadius: 10 },
+  buttonText: { color: '#171522', fontSize: 14, fontWeight: '900', letterSpacing: 1 },
+  linkText: { color: '#E3AD48', marginTop: 15, fontSize: 14, fontWeight: '700' }
 });

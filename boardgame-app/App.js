@@ -46,7 +46,8 @@ export default function App() {
       {currentScreen === 'dashboard' && (
         <DashboardScreen
           navigation={navigation}
-          playerName={loggedInPlayer}
+          playerName={loggedInPlayer?.username}
+          userId={loggedInPlayer?.id}
           onStartGame={handleStartGame}
           onLogout={() => setLoggedInPlayer(null)}
         />
@@ -55,7 +56,8 @@ export default function App() {
       {currentScreen === 'game' && (
         <GameScreen
           navigation={navigation}
-          playerName={loggedInPlayer}
+          playerName={loggedInPlayer?.username}
+          userId={loggedInPlayer?.id}
           gameConfig={gameConfig}
           onLogout={() => setLoggedInPlayer(null)}
         />

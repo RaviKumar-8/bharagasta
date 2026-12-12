@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useRef, useMemo } from 'react';
-import { StyleSheet, Text, View, TouchableOpacity, Dimensions, Alert, LayoutAnimation } from 'react-native';
+import { StyleSheet, Text, View, TouchableOpacity, Dimensions, Alert, LayoutAnimation, Modal, ActivityIndicator } from 'react-native';
+import { SERVER_URL } from '../socket';
 import { socket as defaultSocket } from '../socket';
 import { feedback } from '../utils/feedback';
 
@@ -74,7 +75,7 @@ const generateInitialTokens = (activeColors) => {
   return initial;
 };
 
-export default function GameScreen({ navigation, playerName, gameConfig = {}, onLogout }) {
+export default function GameScreen({ navigation, playerName, userId, gameConfig = {}, onLogout }) {
   const { 
     mode = 'online', 
     roomId = null, 
@@ -92,6 +93,9 @@ export default function GameScreen({ navigation, playerName, gameConfig = {}, on
   const activeColors = isTwoPlayer ? ['red', 'green'] : ['red', 'yellow', 'green', 'blue'];
 
   const [diceResult, setDiceResult] = useState('Tap to Roll');
+  const [selectedProfile, setSelectedProfile] = useState(null);
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [profileData, setProfileData] = useState(null);
   const [diceValue, setDiceValue] = useState(null);
   const [carriedRoll, setCarriedRoll] = useState(null);
   const [releaseAfter12, setReleaseAfter12] = useState(false);
@@ -843,7 +847,7 @@ export default function GameScreen({ navigation, playerName, gameConfig = {}, on
     }
 
     const isTargetTile = highlightedCells.has(`${row}-${col}`);
-    let cellColor = '#FFFFFF';
+    let cellColor = '#F6EBD7';
     let cellText = isSafeZone(row, col) ? '❌' : '';
 
     if (row === 0 && col === 3) cellColor = COLOR_CONFIG.green.light;
@@ -912,7 +916,25 @@ export default function GameScreen({ navigation, playerName, gameConfig = {}, on
     else if (targetColor === 'blue') defaultName = 'Bot 3';
 
     const displayName = isUser ? `You (${playerName || 'Player'})` : (found?.username || defaultName);
-    return { color: targetColor, displayName, isTurn: currentPlayer === targetColor };
+    return { color: targetColor, displayName, username: found?.username || (isUser ? playerName : defaultName), userId: found?.userId || (isUser ? userId : null), isTurn: currentPlayer === targetColor, isGuest: !found?.userId && !(isUser && userId) };
+  };
+
+  const openPlayerProfile = async (player) => {
+    if (!player) return;
+    setSelectedProfile(player);
+    setProfileData(null);
+    if (!player.userId) return;
+    setProfileLoading(true);
+    try {
+      const response = await fetch(`${SERVER_URL}/api/profile/${player.userId}`);
+      const data = await response.json();
+      if (!response.ok || !data.success) throw new Error(data.message || 'Unable to load profile.');
+      setProfileData(data.user);
+    } catch (error) {
+      Alert.alert('Profile unavailable', error.message || 'Could not load this player profile.');
+    } finally {
+      setProfileLoading(false);
+    }
   };
 
   const playerPositions = {
@@ -957,7 +979,7 @@ const pUpperLeft = getPlayerCardData(
       {/* Top Players Row */}
       <View style={styles.topPlayersRow}>
         {pUpperLeft ? (
-          <View style={[styles.cornerPlayerCard, pUpperLeft.isTurn && { borderColor: COLOR_CONFIG[pUpperLeft.color]?.hex, borderWidth: 2 }]}>
+          <TouchableOpacity activeOpacity={0.75} onPress={() => openPlayerProfile(pUpperLeft)} style={[styles.cornerPlayerCard, pUpperLeft.isTurn && { borderColor: COLOR_CONFIG[pUpperLeft.color]?.hex, borderWidth: 2 }]}>
             <View style={[styles.colorIndicator, { backgroundColor: COLOR_CONFIG[pUpperLeft.color]?.hex }]} />
             <View>
               <Text numberOfLines={1} style={styles.cornerPlayerName}>{pUpperLeft.displayName}</Text>
@@ -965,11 +987,11 @@ const pUpperLeft = getPlayerCardData(
                 {pUpperLeft.color.toUpperCase()} {pUpperLeft.isTurn ? '• TURN' : ''}
               </Text>
             </View>
-          </View>
+          </TouchableOpacity>
         ) : <View style={{ width: 135 }} />}
 
         {pUpperRight ? (
-          <View style={[styles.cornerPlayerCard, pUpperRight.isTurn && { borderColor: COLOR_CONFIG[pUpperRight.color]?.hex, borderWidth: 2 }]}>
+          <TouchableOpacity activeOpacity={0.75} onPress={() => openPlayerProfile(pUpperRight)} style={[styles.cornerPlayerCard, pUpperRight.isTurn && { borderColor: COLOR_CONFIG[pUpperRight.color]?.hex, borderWidth: 2 }]}>
             <View style={[styles.colorIndicator, { backgroundColor: COLOR_CONFIG[pUpperRight.color]?.hex }]} />
             <View>
               <Text numberOfLines={1} style={styles.cornerPlayerName}>{pUpperRight.displayName}</Text>
@@ -977,7 +999,7 @@ const pUpperLeft = getPlayerCardData(
                 {pUpperRight.color.toUpperCase()} {pUpperRight.isTurn ? '• TURN' : ''}
               </Text>
             </View>
-          </View>
+          </TouchableOpacity>
         ) : <View style={{ width: 135 }} />}
       </View>
 
@@ -1050,7 +1072,7 @@ const pUpperLeft = getPlayerCardData(
         {/* Bottom Players Row: Bottom-Left (Red) & Bottom-Right (Yellow) */}
         <View style={styles.bottomPlayersRow}>
           {pBottomLeft ? (
-            <View style={[styles.cornerPlayerCard, pBottomLeft.isTurn && { borderColor: COLOR_CONFIG[pBottomLeft.color]?.hex, borderWidth: 2 }]}>
+            <TouchableOpacity activeOpacity={0.75} onPress={() => openPlayerProfile(pBottomLeft)} style={[styles.cornerPlayerCard, pBottomLeft.isTurn && { borderColor: COLOR_CONFIG[pBottomLeft.color]?.hex, borderWidth: 2 }]}>
               <View style={[styles.colorIndicator, { backgroundColor: COLOR_CONFIG[pBottomLeft.color]?.hex }]} />
               <View>
                 <Text numberOfLines={1} style={styles.cornerPlayerName}>{pBottomLeft.displayName}</Text>
@@ -1058,11 +1080,11 @@ const pUpperLeft = getPlayerCardData(
                   {pBottomLeft.color.toUpperCase()} {pBottomLeft.isTurn ? '• TURN' : ''}
                 </Text>
               </View>
-            </View>
+            </TouchableOpacity>
           ) : <View style={{ width: 135 }} />}
 
           {pBottomRight ? (
-            <View style={[styles.cornerPlayerCard, pBottomRight.isTurn && { borderColor: COLOR_CONFIG[pBottomRight.color]?.hex, borderWidth: 2 }]}>
+            <TouchableOpacity activeOpacity={0.75} onPress={() => openPlayerProfile(pBottomRight)} style={[styles.cornerPlayerCard, pBottomRight.isTurn && { borderColor: COLOR_CONFIG[pBottomRight.color]?.hex, borderWidth: 2 }]}>
               <View style={[styles.colorIndicator, { backgroundColor: COLOR_CONFIG[pBottomRight.color]?.hex }]} />
               <View>
                 <Text numberOfLines={1} style={styles.cornerPlayerName}>{pBottomRight.displayName}</Text>
@@ -1070,7 +1092,7 @@ const pUpperLeft = getPlayerCardData(
                   {pBottomRight.color.toUpperCase()} {pBottomRight.isTurn ? '• TURN' : ''}
                 </Text>
               </View>
-            </View>
+            </TouchableOpacity>
           ) : <View style={{ width: 135 }} />}
         </View>
 
@@ -1098,12 +1120,45 @@ const pUpperLeft = getPlayerCardData(
           </TouchableOpacity>
         </View>
       </View>
+
+      <Modal visible={Boolean(selectedProfile)} transparent animationType="fade" onRequestClose={() => setSelectedProfile(null)}>
+        <View style={styles.profileOverlay}>
+          <View style={styles.profileModal}>
+            <TouchableOpacity style={styles.profileClose} onPress={() => setSelectedProfile(null)}>
+              <Text style={styles.profileCloseText}>✕</Text>
+            </TouchableOpacity>
+            {selectedProfile && <>
+              <View style={[styles.profileAvatar, { backgroundColor: COLOR_CONFIG[selectedProfile.color]?.hex || '#607D8B' }]}>
+                <Text style={styles.profileAvatarText}>{(profileData?.username || selectedProfile.username || 'P').charAt(0).toUpperCase()}</Text>
+              </View>
+              <Text style={styles.profileName}>{profileData?.username || selectedProfile.username}</Text>
+              <Text style={[styles.profileColour, { color: COLOR_CONFIG[selectedProfile.color]?.hex || '#607D8B' }]}>{selectedProfile.color.toUpperCase()} PLAYER</Text>
+              {profileLoading ? <ActivityIndicator size="large" color="#7B1FA2" style={{ marginVertical: 20 }} /> : profileData ? <>
+                <Text style={styles.profileStatus}>In this match</Text>
+                <View style={styles.profileStatsGrid}>
+                  {[
+                    ['Games played', profileData.stats?.gamesPlayed || 0],
+                    ['Wins', profileData.stats?.gamesWon || 0],
+                    ['Losses', profileData.stats?.gamesLost || 0],
+                    ['Win rate', `${(profileData.stats?.gamesPlayed || 0) ? Math.round((profileData.stats.gamesWon || 0) / profileData.stats.gamesPlayed * 100) : 0}%`],
+                    ['Tokens captured', profileData.stats?.tokensCaptured || 0],
+                    ['Tokens defeated', profileData.stats?.tokensDefeated || 0]
+                  ].map(([label, value]) => <View key={label} style={styles.profileStat}>
+                    <Text style={styles.profileStatValue}>{value}</Text><Text style={styles.profileStatLabel}>{label}</Text>
+                  </View>)}
+                </View>
+              </> : <Text style={styles.profileGuest}>{selectedProfile.isGuest ? 'Guest / Local player. No registered account statistics are available.' : 'Profile statistics are not available.'}</Text>}
+            </>}
+            <TouchableOpacity style={styles.profileDone} onPress={() => setSelectedProfile(null)}><Text style={styles.profileDoneText}>CLOSE</Text></TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F0F2F5', justifyContent: 'center', alignItems: 'center', padding: 15 },
+  container: { flex: 1, backgroundColor: '#171522', justifyContent: 'center', alignItems: 'center', padding: 15 },
   headerRow: {
     flexDirection: 'row',
     width: '100%',
@@ -1136,19 +1191,19 @@ const styles = StyleSheet.create({
   cornerPlayerCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFF',
-    paddingVertical: 6,
+    backgroundColor: '#29204B',
+    paddingVertical: 7,
     paddingHorizontal: 10,
     borderRadius: 8,
     elevation: 2,
     borderWidth: 1,
-    borderColor: '#E0E0E0',
+    borderColor: '#493B70',
     width: 135
   },
   cornerPlayerName: {
     fontSize: 12,
     fontWeight: 'bold',
-    color: '#333',
+    color: '#F6EBD7',
     maxWidth: 95
   },
   cornerPlayerStatus: {
@@ -1165,38 +1220,38 @@ const styles = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: 19,
-    backgroundColor: '#E3F2FD',
+    backgroundColor: '#29204B',
     borderWidth: 2,
-    borderColor: '#1976D2',
+    borderColor: '#E3AD48',
     justifyContent: 'center',
     alignItems: 'center'
   },
   timerCircleText: {
     fontSize: 13,
     fontWeight: '900',
-    color: '#1976D2'
+    color: '#E3AD48'
   },
   exitBtn: {
-    backgroundColor: '#ECEFF1',
+    backgroundColor: '#493B70',
     paddingVertical: 5,
     paddingHorizontal: 10,
     borderRadius: 6,
     borderWidth: 1,
-    borderColor: '#CFD8DC'
+    borderColor: '#E3AD48'
   },
   exitBtnText: {
     fontSize: 12,
     fontWeight: 'bold',
-    color: '#455A64'
+    color: '#F6EBD7'
   },
   modeBadge: {
     fontSize: 11,
     fontWeight: 'bold',
-    color: '#78909C'
+    color: '#D7CDE8'
   },
   gameLayout: { alignItems: 'center', justifyContent: 'center', marginBottom: 10 },
   middleRow: { flexDirection: 'row', alignItems: 'center' },
-  boardContainer: { width: boardSize + 4, height: boardSize + 4, borderWidth: 2, borderColor: '#333', backgroundColor: '#FFF' },
+  boardContainer: { width: boardSize + 4, height: boardSize + 4, borderWidth: 3, borderColor: '#E3AD48', backgroundColor: '#F6EBD7', borderRadius: 5, overflow: 'hidden', elevation: 10 },
   triangleBoundingBox: { width: triangleWidth, height: triangleHeight, justifyContent: 'flex-end', alignItems: 'center' },
   triangle: { width: 0, height: 0, backgroundColor: 'transparent', borderStyle: 'solid', borderLeftWidth: triangleWidth / 2, borderRightWidth: triangleWidth / 2, borderBottomWidth: triangleHeight, borderLeftColor: 'transparent', borderRightColor: 'transparent' },
   pyramidContainer: { position: 'absolute', bottom: cellSize * 0.1, alignItems: 'center' },
@@ -1205,11 +1260,11 @@ const styles = StyleSheet.create({
   cell: { borderWidth: 0.5, borderColor: '#999', justifyContent: 'center', alignItems: 'center' },
   cellText: { fontSize: 16 },
   highlightedCell: {
-    borderColor: '#FFD700',
+    borderColor: '#E3AD48',
     borderWidth: 2,
-    backgroundColor: '#FFF9C4',
+    backgroundColor: '#F6EBD7',
     elevation: 3,
-    shadowColor: '#F57F17',
+    shadowColor: '#E3AD48',
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.6,
     shadowRadius: 2,
@@ -1218,10 +1273,10 @@ const styles = StyleSheet.create({
     fontSize: 14,
     transform: [{ scale: 1.15 }],
   },
-  homePodContainer2P: { width: '100%', height: '100%', flexDirection: 'column', borderWidth: 1.5, borderColor: '#4A148C' },
+  homePodContainer2P: { width: '100%', height: '100%', flexDirection: 'column', borderWidth: 1.5, borderColor: '#493B70' },
   homePodSection2P: { width: '100%', height: '50%', justifyContent: 'center', alignItems: 'center' },
-  homePodContainer4P: { width: '100%', height: '100%', flexDirection: 'row', flexWrap: 'wrap', borderWidth: 1.5, borderColor: '#4A148C' },
-  homePodSection4P: { width: '50%', height: '50%', justifyContent: 'center', alignItems: 'center', borderWidth: 0.5, borderColor: '#7E57C2' },
+  homePodContainer4P: { width: '100%', height: '100%', flexDirection: 'row', flexWrap: 'wrap', borderWidth: 1.5, borderColor: '#493B70' },
+  homePodSection4P: { width: '50%', height: '50%', justifyContent: 'center', alignItems: 'center', borderWidth: 0.5, borderColor: '#493B70' },
   homeCrownIcon: { fontSize: 9 },
   homeTokenBadge: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
   homeMiniPin: { width: 6, height: 6, borderRadius: 3, marginRight: 2 },
@@ -1254,6 +1309,22 @@ const styles = StyleSheet.create({
   controlsContainer: { alignItems: 'center', width: '100%' },
   turnIndicator: { fontSize: 17, fontWeight: '900', marginBottom: 2, letterSpacing: 1 },
   diceText: { fontSize: 19, marginBottom: 6, fontWeight: 'bold', color: '#333' },
-  rollButton: { backgroundColor: '#4CAF50', paddingVertical: 11, paddingHorizontal: 36, borderRadius: 8, elevation: 3 },
-  rollButtonText: { color: '#FFF', fontSize: 14, fontWeight: 'bold' }
+  rollButton: { backgroundColor: '#E3AD48', paddingVertical: 11, paddingHorizontal: 36, borderRadius: 8, elevation: 3 },
+  rollButtonText: { color: '#171522', fontSize: 14, fontWeight: 'bold' },
+  profileOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.62)', justifyContent: 'center', alignItems: 'center', padding: 20 },
+  profileModal: { width: '100%', maxWidth: 380, backgroundColor: '#29204B', borderRadius: 20, padding: 22, alignItems: 'center', borderWidth: 1, borderColor: '#E3AD48', elevation: 12 },
+  profileClose: { alignSelf: 'flex-end', padding: 4 },
+  profileCloseText: { fontSize: 20, color: '#E3AD48', fontWeight: 'bold' },
+  profileAvatar: { width: 72, height: 72, borderRadius: 36, alignItems: 'center', justifyContent: 'center', marginBottom: 10 },
+  profileAvatarText: { color: '#FFF', fontSize: 32, fontWeight: '900' },
+  profileName: { fontSize: 21, fontWeight: '900', color: '#F6EBD7' },
+  profileColour: { fontSize: 12, fontWeight: '900', marginTop: 4, marginBottom: 8 },
+  profileStatus: { fontSize: 12, color: '#388E3C', fontWeight: '700', marginBottom: 12 },
+  profileStatsGrid: { width: '100%', flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' },
+  profileStat: { width: '31%', backgroundColor: '#493B70', borderRadius: 10, paddingVertical: 12, paddingHorizontal: 4, alignItems: 'center', marginBottom: 9 },
+  profileStatValue: { fontSize: 19, color: '#E3AD48', fontWeight: '900' },
+  profileStatLabel: { fontSize: 10, color: '#F6EBD7', textAlign: 'center', marginTop: 3 },
+  profileGuest: { textAlign: 'center', color: '#D7CDE8', marginVertical: 18, lineHeight: 20 },
+  profileDone: { marginTop: 10, backgroundColor: '#E3AD48', borderRadius: 9, paddingVertical: 11, paddingHorizontal: 32 },
+  profileDoneText: { color: '#171522', fontWeight: '900' }
 });
